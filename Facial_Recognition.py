@@ -2,17 +2,30 @@ import cv2
 import numpy as np
 import os
 import sys
+import serial  # ### NOVO ### - Importa a biblioteca para comunicação serial
+import time    # ### NOVO ### - Para dar um tempo para a conexão serial iniciar
 
 # ---------- CONFIGURAÇÃO ----------
-MODEL_PATH = "face_model.yml"     # caminho do modelo treinado (LBPH)
-LABELS_PATH = "labels.npy"        # labels salvas (dicionário id -> nome)
+MODEL_PATH = "face_model.yml"    # caminho do modelo treinado (LBPH)
+LABELS_PATH = "labels.npy"       # labels salvas (dicionário id -> nome)
 
-THRESHOLD = 55                    # limite de confiança (quanto menor, mais restritivo)
-SCALE_FACTOR = 1.1                # fator de escala para Haar Cascade
-MIN_NEIGHBORS = 5                 # vizinhos mínimos para validação da detecção
-MIN_FACE_SIZE_RATIO = 0.15        # tamanho mínimo relativo do rosto (15% da tela)
-STABLE_FRAMES = 5                 # nº de frames iguais para confirmar identificação
+THRESHOLD = 55                   # limite de confiança (quanto menor, mais restritivo)
+SCALE_FACTOR = 1.1               # fator de escala para Haar Cascade
+MIN_NEIGHBORS = 5                # vizinhos mínimos para validação da detecção
+MIN_FACE_SIZE_RATIO = 0.15       # tamanho mínimo relativo do rosto (15% da tela)
+STABLE_FRAMES = 5                # nº de frames iguais para confirmar identificação
+
+ARDUINO_PORT = 'COM3'
+BAUD_RATE = 9600
 # ---------------------------------
+try:
+    arduino = serial.Serial(port=ARDUINO_PORT, baudrate=BAUD_RATE, timeout=.1)
+    time.sleep(2)
+    print(f"Conectado ao Arduino na porta {ARDUINO_PORT}")
+except serial.SerialException as e:
+    print(f"ERRO: Não foi possível conectar ao Arduino na porta {ARDUINO_PORT}.")
+    print(e)
+    arduino = None
 
 if not hasattr(cv2, "face"):
     print("ERRO: cv2.face não encontrado. Instale: pip install opencv-contrib-python")
@@ -56,6 +69,15 @@ while True:
     faces_profile = face_cascade_profile.detectMultiScale(gray, SCALE_FACTOR, MIN_NEIGHBORS, minSize=min_size)
     faces = list(faces_front) + list(faces_profile)
 
+    # ### NOVO ### - Lógica para comunicar com o Arduino
+    if arduino: # Apenas executa se a conexão com o Arduino foi bem sucedida
+        if len(faces) > 0:
+            # Se encontrou algum rosto, envia '1'
+            arduino.write(b'1')
+        else:
+            # Se não encontrou rostos, envia '0'
+            arduino.write(b'0')
+
     # Processa cada rosto encontrado e ignora rostos menores
     for (x, y, w, h) in faces:
 
@@ -69,7 +91,7 @@ while True:
 
         if confidence < THRESHOLD:
             name = label_dict.get(label, "Desconhecido")
-            color = (0, 255, 0)
+            color = (0, 255, 0) # Verde para conhecido
 
             if prev_label == label:
                 stable_count += 1
@@ -79,9 +101,10 @@ while True:
 
             if stable_count < STABLE_FRAMES:
                 name = "Reconhecendo..."
-        else:
+
+        else: # Se a confiança for alta (ruim), é desconhecido
             name = "Desconhecido"
-            color = (0, 0, 255)
+            color = (0, 0, 255) # Vermelho para desconhecido
             prev_label = None
             stable_count = 0
 
@@ -94,5 +117,11 @@ while True:
     if cv2.waitKey(1) & 0xFF == ord('q'): #sair
         break
 
+# ### NOVO ### - Limpeza ao sair
+if arduino:
+    arduino.write(b'0') # Garante que o alarme desligue ao fechar
+    arduino.close() # Fecha a porta serial
+
 cap.release()
 cv2.destroyAllWindows()
+print("Programa finalizado.")
